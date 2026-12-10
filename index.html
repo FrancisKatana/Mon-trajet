@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<!--
+  Mon trajet — panneau de trajets pour personne déficiente visuelle.
+  Licence MIT : libre de copier, modifier et redistribuer.
+  Calcul : API Transitous (https://transitous.org/api/), sorties : OpenStreetMap via Overpass.
+  AVANT MISE EN LIGNE : remplacez « adresse e-mail à compléter » en bas de page par votre contact
+  (exigé par la charte d'utilisation de Transitous).
+-->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mon trajet</title>
+<meta name="referrer" content="origin">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Mon trajet">
+<meta name="theme-color" content="#0033a0">
+<style>
+/* VOICE calme et net, pensé pour VoiceOver et une vue réduite
+   IDEA une fiche de trajet que l'on suit ligne après ligne
+   PICTURE le formulaire lui-même, puis les étapes numérotées avec pastilles de ligne
+   COLOUR blanc, bleu profond, focus jaune ; nuit : noir, blanc, jaune
+   TYPE police système, taille Dynamic Type de l'iPhone, gros boutons */
+:root{--bg:#fff;--ink:#111;--muted:#3a3a3a;--acc:#0033a0;--acc-ink:#fff;--soft:#eef2fb;--rule:#111;--err:#9b1c00;--focus:#ffd400}
+@media (prefers-color-scheme:dark){:root{--bg:#000;--ink:#fff;--muted:#d8d8d8;--acc:#ffd400;--acc-ink:#000;--soft:#1b1b1b;--rule:#fff;--err:#ffb3a0;--focus:#ffd400}}
+html{font:-apple-system-body}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,system-ui,"Segoe UI",Roboto,sans-serif;font-size:1.15rem;line-height:1.5;overflow-x:clip}
+main{max-width:40rem;margin:0 auto;padding:0 1rem 2rem}
+h1{font-size:1.9rem;line-height:1.1;margin:0}
+h2{font-size:1.45rem;line-height:1.2;margin:2rem 0 .75rem}
+h3{font-size:1.2rem;line-height:1.25;margin:0 0 .4rem}
+p{margin:.35rem 0}
+a{color:var(--acc);text-underline-offset:3px}
+button,input{font:inherit;color:inherit}
+:focus-visible{outline:4px solid var(--focus);outline-offset:2px;box-shadow:0 0 0 7px var(--ink)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{background:var(--acc);color:var(--acc-ink);padding:1.1rem 1rem}
+header div{max-width:40rem;margin:0 auto}
+header p{margin:.2rem 0 0;font-size:1rem}
+.demo{background:#ffd400;color:#000;padding:.8rem 1rem;font-weight:600;text-align:center}
+</style>
+<header><div><h1>Mon trajet</h1><p>Gare de départ, gare d'arrivée : le panneau indique chaque étape et la bonne sortie.</p></div></header>
+<p id="bandeau-demo" class="demo" hidden>Mode démonstration : le trajet affiché est un exemple fictif. Ne pas l'utiliser pour se déplacer.</p>
+<main>
+
+<style>
+.fav{list-style:none;padding:0;margin:0;display:grid;gap:.6rem}
+.fav li{display:flex;flex-direction:column;gap:.4rem}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:3rem;padding:.5rem 1rem;border:2px solid var(--rule);border-radius:10px;background:var(--bg);cursor:pointer;text-align:left}
+.btn.plein{background:var(--acc);color:var(--acc-ink);border-color:var(--acc);font-weight:600}
+.fav .ouvrir{width:100%;justify-content:flex-start;flex-direction:column;align-items:flex-start;font-weight:600}
+.fav .ouvrir span{font-weight:400;font-size:.95rem;color:var(--muted)}
+.fav [data-suppr]{align-self:flex-end;min-height:2.75rem;font-size:1rem}
+.vide{color:var(--muted)}
+</style>
+<section aria-labelledby="t-fav">
+<h2 id="t-fav">Mes trajets enregistrés</h2>
+<ul id="favoris" class="fav"></ul>
+<p id="fav-vide" class="vide">Aucun trajet enregistré pour l'instant. Après un calcul, utilisez le bouton « Enregistrer ce trajet ».</p>
+</section>
+
+<style>
+form{display:grid;gap:1.4rem}
+label.titre{display:block;font-weight:600;margin-bottom:.4rem}
+.ligne{display:flex;gap:.5rem}
+.ligne input{flex:1}
+input[type=text],input[type=search],input[type=time]{width:100%;min-height:3rem;padding:.5rem .75rem;font-size:max(16px,1em);border:2px solid var(--rule);border-radius:10px;background:var(--bg)}
+.aide{font-size:1rem;color:var(--muted);margin:.3rem 0 0}
+.resultats{list-style:none;padding:0;margin:.5rem 0 0;display:grid;gap:.4rem}
+.resultats .btn{width:100%;justify-content:flex-start;flex-direction:column;align-items:flex-start}
+.resultats .btn span{font-size:.95rem;color:var(--muted)}
+.choisi{margin-top:.4rem;font-weight:600}
+.erreur{color:var(--err);font-weight:600;margin-top:.4rem}
+.envoyer{width:100%;font-size:1.25rem;min-height:3.6rem}
+</style>
+<section aria-labelledby="t-form">
+<h2 id="t-form">Nouveau trajet</h2>
+<form id="formulaire" novalidate>
+  <div>
+    <label class="titre" for="q-dep">Gare de départ</label>
+    <div class="ligne"><input id="q-dep" type="search" autocomplete="off" enterkeyhint="search" aria-describedby="a-gares"><button type="button" class="btn" data-chercher="dep">Chercher</button></div>
+    <p class="aide" id="a-gares">Paris, Lyon ou toute autre ville : la liste indique la ville de chaque gare.</p>
+    <ul class="resultats" id="r-dep" aria-label="Gares trouvées pour le départ"></ul>
+    <p class="choisi" id="c-dep" aria-live="polite"></p>
+    <p class="erreur" id="e-dep" role="alert"></p>
+  </div>
+
+  <div>
+    <label class="titre" for="q-arr">Gare d'arrivée</label>
+    <div class="ligne"><input id="q-arr" type="search" autocomplete="off" enterkeyhint="search"><button type="button" class="btn" data-chercher="arr">Chercher</button></div>
+    <ul class="resultats" id="r-arr" aria-label="Gares trouvées pour l'arrivée"></ul>
+    <p class="choisi" id="c-arr" aria-live="polite"></p>
+    <p class="erreur" id="e-arr" role="alert"></p>
+  </div>
+
+  <div>
+    <label class="titre" for="adresse">Adresse de destination</label>
+    <input id="adresse" type="text" autocomplete="street-address" aria-describedby="a-adresse">
+    <p class="aide" id="a-adresse">Facultatif. Elle sert à trouver la sortie la plus proche. Exemple : 12 rue de Rivoli, Paris.</p>
+  </div>
+
+  <div>
+    <label class="titre" for="heure">Heure de départ</label>
+    <input id="heure" type="time" aria-describedby="a-heure">
+    <p class="aide" id="a-heure">Laisser vide pour partir maintenant.</p>
+  </div>
+
+  <button type="submit" class="btn plein envoyer">Calculer le trajet</button>
+  <p id="statut" role="status" aria-live="polite"></p>
+</form>
+</section>
+
+<style>
+.etapes{list-style:none;padding:0;margin:1rem 0 0;display:grid;gap:1rem}
+.etapes>li{border:2px solid var(--rule);border-radius:12px;padding:1rem}
+.etapes>li.corr{border-style:dashed}
+.etapes>li.sortie{background:var(--soft)}
+.tete{display:flex;gap:.8rem;align-items:flex-start}
+.pastille{flex:none;display:inline-flex;align-items:center;justify-content:center;min-width:2.6rem;height:2.6rem;padding:0 .5rem;border-radius:1.3rem;font-weight:700;font-size:1.15rem;border:2px solid var(--rule);background:var(--bg)}
+.resume{font-size:1.2rem;font-weight:600;border-left:6px solid var(--acc);padding:.2rem 0 .2rem .8rem;border-radius:0}
+.place{margin-top:.6rem;padding-top:.6rem;border-top:1px solid var(--muted)}
+.note-form{display:grid;gap:.5rem;margin-top:.5rem}
+details{margin-top:.6rem}
+summary{cursor:pointer;min-height:2.75rem;display:flex;align-items:center;gap:.5rem;font-weight:600;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary::before{content:"+";display:inline-flex;align-items:center;justify-content:center;width:1.6rem;height:1.6rem;border:2px solid currentColor;border-radius:50%;font-weight:700;flex:none}
+details[open]>summary::before{content:"−"}
+details ol{margin:.3rem 0 0;padding-left:1.6rem}
+.actions{display:grid;gap:.6rem;margin-top:1.2rem}
+.actions .btn{width:100%;justify-content:center}
+</style>
+<section id="resultat" aria-labelledby="t-res" hidden>
+<h2 id="t-res" tabindex="-1">Votre trajet</h2>
+<div id="contenu"></div>
+<div class="actions">
+  <button type="button" class="btn plein" id="b-enreg">Enregistrer ce trajet</button>
+  <div id="enreg-form" class="note-form" hidden>
+    <label class="titre" for="nom-fav">Nom du trajet</label>
+    <input id="nom-fav" type="text" aria-describedby="a-nom">
+    <p class="aide" id="a-nom">Par exemple : maison vers médecin.</p>
+    <p class="erreur" id="e-nom" role="alert"></p>
+    <button type="button" class="btn plein" id="b-enreg-ok">Enregistrer</button>
+  </div>
+  <button type="button" class="btn" id="b-recalc">Recalculer avec l'heure actuelle</button>
+</div>
+</section>
+</main>
+
+<style>
+footer{border-top:2px solid var(--rule);margin-top:1rem;padding:1rem}
+footer div{max-width:40rem;margin:0 auto;font-size:1rem;color:var(--muted)}
+footer p{margin:.4rem 0}
+</style>
+<footer><div>
+  <p>Horaires et calcul des trajets : <a href="https://transitous.org/" target="_blank" rel="noopener">Transitous</a>, service communautaire gratuit, à partir des données ouvertes des réseaux de transport. <a href="https://transitous.org/sources/" target="_blank" rel="noopener">Liste des sources de données</a>.</p>
+  <p>Adresses et sorties de station : © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">les contributeurs d'OpenStreetMap</a>.</p>
+  <p>Contact du responsable de cette page : <span id="contact">adresse e-mail à compléter</span>. Code publié sous licence libre MIT.</p>
+  <p>Ce panneau aide à préparer un trajet. Il ne remplace ni la canne, ni le chien guide, ni les repères habituels.</p>
+</div></footer>
+
+<script id="logique">
+var L = (function () {
+  var NON_TRANSPORT = ['WALK', 'BIKE', 'RENTAL', 'CAR', 'HGV', 'CAR_PARKING', 'CAR_DROPOFF', 'ODM', 'RIDE_SHARING'];
+  var TRAINS = ['RAIL', 'HIGHSPEED_RAIL', 'LONG_DISTANCE', 'NIGHT_RAIL', 'REGIONAL_FAST_RAIL', 'REGIONAL_RAIL', 'SUBURBAN', 'METRO'];
+  var fmt = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', hour: 'numeric', minute: '2-digit', hour12: false });
+  function pad(n) { return String(n).padStart(2, '0'); }
+  function heure(iso) {
+    if (!iso) return '';
+    var d = new Date(iso);
+    if (isNaN(d)) return '';
+    var parts = fmt.formatToParts(d), h = '', m = '';
+    parts.forEach(function (p) { if (p.type === 'hour') h = p.value; if (p.type === 'minute') m = p.value; });
+    return Number(h) + ' h ' + m;
+  }
+  function ecart(a, b) { var x = new Date(a), y = new Date(b); return isNaN(x) || isNaN(y) ? 0 : Math.max(0, (y - x) / 1000); }
+  function duree(sec) {
+    var m = Math.max(1, Math.round((sec || 0) / 60));
+    if (m < 60) return m + (m > 1 ? ' minutes' : ' minute');
+    var h = Math.floor(m / 60), r = m % 60;
+    return r ? h + ' h ' + pad(r) : h + (h > 1 ? ' heures' : ' heure');
+  }
+  function ordinal(n) { return n === 1 ? '1er' : n + 'e'; }
+  function nom(s) { return String(s || '').replace(/\s*\([^()]*\)\s*$/, '').trim(); }
+  function estTransport(g) { return g && NON_TRANSPORT.indexOf(g.mode) === -1; }
+  function mode(g) {
+    var m = g.mode || '', court = String(g.routeShortName || '').trim();
+    var aff = String(g.displayName || '').trim(), long = String(g.routeLongName || '').trim();
+    var txt = (aff + ' ' + long + ' ' + (g.agencyName || '')).toLowerCase();
+    var ligne = court ? ', ligne ' + court : '';
+    if (m === 'SUBWAY') return { type: 'metro', phrase: 'le métro' + ligne };
+    if (m === 'TRAM') return { type: 'tram', phrase: 'le tram' + ligne };
+    if (m === 'FUNICULAR') return { type: 'funi', phrase: 'le funiculaire' + ligne };
+    if (m === 'BUS') return { type: 'bus', phrase: 'le bus' + ligne };
+    if (m === 'COACH') return { type: 'bus', phrase: 'le car' + ligne };
+    if (m === 'FERRY') return { type: 'bateau', phrase: 'le bateau' + ligne };
+    if (m === 'AERIAL_LIFT' || m === 'AREAL_LIFT' || m === 'CABLE_CAR') return { type: 'cable', phrase: 'le téléphérique' + ligne };
+    if (TRAINS.indexOf(m) > -1) {
+      if (/\brer\b/.test(txt) || (/^(SUBURBAN|METRO|REGIONAL_RAIL)$/.test(m) && /^[A-E]$/.test(court))) return { type: 'rer', phrase: 'le RER' + (court ? ' ' + court : '') };
+      if (/transilien/.test(txt) || (/^(SUBURBAN|METRO|REGIONAL_RAIL)$/.test(m) && /^[HJKLNPRUV]$/.test(court))) return { type: 'train', phrase: 'le train Transilien' + ligne };
+      var nomTrain = aff || court || long;
+      var num = /^\d{3,6}$/.test(String(g.headsign || '')) && nomTrain.indexOf(g.headsign) === -1 ? ', numéro ' + g.headsign : '';
+      return { type: 'train', phrase: 'le train' + (nomTrain ? ' ' + nomTrain : '') + num };
+    }
+    if (m === 'FLEX') return { type: 'tad', phrase: 'le transport à la demande' + ligne };
+    return { type: 'autre', phrase: 'le transport' + (court ? ' ' + court : '') };
+  }
+  function direction(g) {
+    var t = g.tripTo && g.tripTo.name;
+    if (t) return nom(t);
+    var h = String(g.headsign || '');
+    return /^\d+$/.test(h) ? '' : nom(h);
+  }
+  function etapes(it) {
+    var legs = (it && it.legs) || [], out = [];
+    legs.forEach(function (g, i) {
+      if (!estTransport(g)) {
+        var avant = out.some(function (e) { return e.kind === 'trajet'; });
+        var apres = legs.slice(i + 1).some(estTransport);
+        if (avant && apres) out.push({ kind: 'correspondance', lieu: nom(g.from && g.from.name), vers: nom(g.to && g.to.name), duree: g.duration || 0, coord: g.from ? { lat: g.from.lat, lon: g.from.lon } : null });
+        else if ((g.duration || 0) >= 60) out.push({ kind: 'marche', duree: g.duration, de: nom(g.from && g.from.name), a: nom(g.to && g.to.name) });
+        return;
+      }
+      var inter = Array.isArray(g.intermediateStops) ? g.intermediateStops : null;
+      var arrets = inter ? inter.map(function (s) { return nom(s.name); }).concat([nom(g.to && g.to.name)]) : [];
+      out.push({
+        kind: 'trajet', mode: mode(g), code: String(g.routeShortName || '').trim(),
+        couleur: String(g.routeColor || '').replace('#', ''), couleurTexte: String(g.routeTextColor || '').replace('#', ''),
+        direction: direction(g), depart: nom(g.from && g.from.name), arrivee: nom(g.to && g.to.name),
+        arriveeCoord: g.to ? { lat: g.to.lat, lon: g.to.lon } : null, voie: String((g.from && g.from.track) || '').trim(),
+        nbArrets: arrets.length, arrets: arrets, heureDepart: heure(g.startTime), heureArrivee: heure(g.endTime),
+        debut: g.startTime, fin: g.endTime, reservation: g.mode === 'FLEX'
+      });
+    });
+    var fixe = [];
+    out.forEach(function (e) {
+      var prec = fixe[fixe.length - 1];
+      if (e.kind === 'trajet' && prec && prec.kind === 'trajet') fixe.push({ kind: 'correspondance', lieu: prec.arrivee, duree: 0, coord: prec.arriveeCoord });
+      fixe.push(e);
+    });
+    fixe.forEach(function (e, k) {
+      if (e.kind !== 'correspondance') return;
+      var p = fixe[k - 1], s = fixe[k + 1];
+      e.attente = p && s && p.kind === 'trajet' && s.kind === 'trajet' ? Math.max(0, ecart(p.fin, s.debut) - e.duree) : 0;
+    });
+    return fixe;
+  }
+  function resume(it, steps, dep, arr) {
+    var n = steps.filter(function (e) { return e.kind === 'trajet'; }).length;
+    var corr = n === 0 ? 'Trajet entièrement à pied' : n === 1 ? 'Sans correspondance' : (n - 1) + (n - 1 > 1 ? ' correspondances' : ' correspondance');
+    return 'De ' + nom(dep) + ' à ' + nom(arr) + '. ' + corr + '. Durée : environ ' + duree(it.duration) +
+      '. Départ à ' + heure(it.startTime) + ', arrivée à ' + heure(it.endTime) + '.';
+  }
+  function distance(a, b) {
+    var R = 6371000, rad = Math.PI / 180;
+    var la1 = +a.lat * rad, la2 = +b.lat * rad, dla = (+b.lat - +a.lat) * rad, dlo = (+b.lon - +a.lon) * rad;
+    var h = Math.sin(dla / 2) * Math.sin(dla / 2) + Math.cos(la1) * Math.cos(la2) * Math.sin(dlo / 2) * Math.sin(dlo / 2);
+    return 2 * R * Math.asin(Math.sqrt(h));
+  }
+  function depuisOSM(elements) {
+    return (elements || []).filter(function (e) { return e && e.type === 'node' && e.lat != null; }).map(function (e) {
+      var t = e.tags || {};
+      return { name: t.name || t['name:fr'] || '', ref: t.ref || '', coord: { lat: e.lat, lon: e.lon }, is_exit: t.entrance !== 'entrance' };
+    });
+  }
+  function sortiesProches(points, coord) {
+    return (points || []).filter(function (p) { return p && p.coord && p.is_exit !== false; })
+      .map(function (p) { return { point: p, m: distance(p.coord, coord) }; })
+      .sort(function (x, y) { return x.m - y.m; });
+  }
+  function nomSortie(p) {
+    var n = nom(p.name), code = String(p.ref || '').trim();
+    if (!n && !code) return 'Une sortie sans nom indiqué';
+    if (/^sortie/i.test(n)) return n;
+    if (code && n) return n.indexOf(code) === -1 ? 'Sortie ' + code + ' : ' + n : 'Sortie : ' + n;
+    return code ? 'Sortie ' + code : 'Sortie : ' + n;
+  }
+  function metres(m) {
+    if (m < 1000) return 'environ ' + Math.max(10, Math.round(m / 10) * 10) + ' mètres';
+    return 'environ ' + (Math.round(m / 100) / 10).toString().replace('.', ',') + ' kilomètres';
+  }
+  var MODES_FR = { SUBWAY: 'métro', TRAM: 'tram', BUS: 'bus', COACH: 'car', FUNICULAR: 'funiculaire', FERRY: 'bateau' };
+  function libelleGare(m) {
+    var areas = m.areas || [], zone = '';
+    var d = areas.filter(function (a) { return a && a.default; })[0] || areas.filter(function (a) { return a && a.adminLevel === 8; })[0] || areas[0];
+    if (d && d.name && d.name !== m.name) zone = d.name;
+    var modes = [];
+    (m.modes || []).forEach(function (x) {
+      var f = MODES_FR[x] || (TRAINS.indexOf(x) > -1 ? 'train ou RER' : '');
+      if (f && modes.indexOf(f) === -1) modes.push(f);
+    });
+    return { titre: m.name + (zone ? ', ' + zone : ''), detail: modes.join(', ') };
+  }
+  function enIleDeFrance(c) { return !!c && +c.lat > 48.1 && +c.lat < 49.25 && +c.lon > 1.4 && +c.lon < 3.6; }
+  function cleNote(e) { return [e.code, e.direction, e.arrivee].join('|'); }
+  function couleurOk(c) { return /^[0-9a-f]{6}$/i.test(c || '') ? '#' + c : ''; }
+  return { heure: heure, duree: duree, ordinal: ordinal, nom: nom, mode: mode, etapes: etapes, resume: resume, distance: distance,
+    depuisOSM: depuisOSM, sortiesProches: sortiesProches, nomSortie: nomSortie, metres: metres, libelleGare: libelleGare,
+    enIleDeFrance: enIleDeFrance, cleNote: cleNote, couleurOk: couleurOk };
+})();
+</script>
+
+<script id="demo-data">
+var DEMO = {
+  gares: [
+    { type: 'STOP', id: 'demo_GDL', name: 'Gare de Lyon', lat: 48.8443, lon: 2.3743, modes: ['SUBWAY', 'SUBURBAN', 'HIGHSPEED_RAIL'], areas: [{ name: 'Paris', adminLevel: 8, default: true }] },
+    { type: 'STOP', id: 'demo_SSD', name: 'Strasbourg - Saint-Denis', lat: 48.8696, lon: 2.3540, modes: ['SUBWAY'], areas: [{ name: 'Paris', adminLevel: 8, default: true }] },
+    { type: 'STOP', id: 'demo_PD', name: 'Lyon Part-Dieu', lat: 45.7606, lon: 4.8593, modes: ['HIGHSPEED_RAIL', 'SUBWAY', 'TRAM'], areas: [{ name: 'Lyon', adminLevel: 8, default: true }] }
+  ],
+  adresse: { type: 'ADDRESS', id: 'demo_adr', name: '10 Boulevard de Strasbourg', lat: 48.8705, lon: 2.3540, areas: [{ name: 'Paris', default: true }] },
+  sorties: [
+    { type: 'node', lat: 48.8698, lon: 2.3539, tags: { railway: 'subway_entrance', ref: '2', name: 'Boulevard de Strasbourg' } },
+    { type: 'node', lat: 48.8691, lon: 2.3530, tags: { railway: 'subway_entrance', ref: '5', name: 'Rue du Faubourg Saint-Denis' } },
+    { type: 'node', lat: 48.8697, lon: 2.3556, tags: { railway: 'subway_entrance', ref: '7', name: 'Porte Saint-Martin' } }
+  ],
+  trajet: {
+    duration: 1260, startTime: '2026-12-10T16:42:00Z', endTime: '2026-12-10T17:03:00Z', transfers: 1,
+    legs: [
+      { mode: 'SUBWAY', startTime: '2026-12-10T16:42:00Z', endTime: '2026-12-10T16:49:00Z', duration: 420,
+        from: { name: 'Gare de Lyon', lat: 48.8443, lon: 2.3743 }, to: { name: 'Châtelet', lat: 48.8584, lon: 2.3470 },
+        routeShortName: '1', routeColor: 'FFCD00', routeTextColor: '000000', headsign: 'La Défense', tripTo: { name: 'La Défense (Grande Arche)' },
+        intermediateStops: [{ name: 'Bastille' }, { name: 'Saint-Paul (Le Marais)' }, { name: 'Hôtel de Ville' }] },
+      { mode: 'WALK', startTime: '2026-12-10T16:49:00Z', endTime: '2026-12-10T16:54:00Z', duration: 300,
+        from: { name: 'Châtelet', lat: 48.8584, lon: 2.3470 }, to: { name: 'Châtelet', lat: 48.8590, lon: 2.3475 } },
+      { mode: 'SUBWAY', startTime: '2026-12-10T16:56:00Z', endTime: '2026-12-10T17:03:00Z', duration: 420,
+        from: { name: 'Châtelet', lat: 48.8590, lon: 2.3475 }, to: { name: 'Strasbourg - Saint-Denis', lat: 48.8696, lon: 2.3540 },
+        routeShortName: '4', routeColor: 'A0006E', routeTextColor: 'FFFFFF', headsign: 'Porte de Clignancourt', tripTo: { name: 'Porte de Clignancourt' },
+        intermediateStops: [{ name: 'Les Halles' }, { name: 'Étienne Marcel' }, { name: 'Réaumur - Sébastopol' }] }
+    ]
+  }
+};
+</script>
+
+<script>
+{
+  var API = 'https://api.transitous.org/api';
+  var OVERPASS = 'https://overpass-api.de/api/interpreter';
+  var $ = function (id) { return document.getElementById(id); };
+  var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  var demo = location.hash === '#demo';
+  var PREFIXE = demo ? 'montrajet-demo:' : 'montrajet:';
+  var lire = function (k, d) { try { var v = localStorage.getItem(PREFIXE + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
+  var ecrire = function (k, v) { try { localStorage.setItem(PREFIXE + k, JSON.stringify(v)); return true; } catch (e) { return false; } };
+  var etat = { gare: { dep: null, arr: null }, dernier: null, notes: lire('notes', {}) };
+
+  function Erreur(code) { var e = new Error(code); e.code = code; return e; }
+
+  async function appel(url) {
+    if (demo) return simule(url);
+    var rep;
+    try { rep = await fetch(url, { referrerPolicy: 'origin' }); } catch (e) { throw Erreur('reseau'); }
+    if (rep.status === 429) throw Erreur('occupe');
+    if (rep.status === 404) throw Erreur('introuvable');
+    if (!rep.ok) throw Erreur('reseau');
+    try { return await rep.json(); } catch (e) { throw Erreur('reseau'); }
+  }
+  function qs(o) {
+    return Object.keys(o).filter(function (k) { return o[k] != null && o[k] !== ''; })
+      .map(function (k) { return encodeURIComponent(k) + '=' + encodeURIComponent(o[k]); }).join('&');
+  }
+  async function planifier(params) {
+    var versions = ['v5', 'v6', 'v4'];
+    for (var i = 0; i < versions.length; i++) {
+      try { return await appel(API + '/' + versions[i] + '/plan?' + qs(params)); }
+      catch (e) { if (e.code !== 'introuvable' || i === versions.length - 1) throw e; }
+    }
+  }
+
+  function simule(url) {
+    return new Promise(function (ok) {
+      setTimeout(function () {
+        if (url.indexOf('/geocode') > -1) {
+          if (url.indexOf('type=STOP') === -1) return ok([DEMO.adresse]);
+          var t = decodeURIComponent((url.match(/text=([^&]*)/) || [])[1] || '').toLowerCase();
+          var l = DEMO.gares.filter(function (g) { return g.name.toLowerCase().indexOf(t) > -1; });
+          return ok(l.length ? l : DEMO.gares);
+        }
+        if (url.indexOf('/plan') > -1) return ok({ itineraries: [DEMO.trajet], direct: [] });
+        if (url.indexOf(OVERPASS) === 0) return ok({ elements: DEMO.sorties });
+        ok({});
+      }, 250);
+    });
+  }
+
+  function messageErreur(e) {
+    var c = e && e.code;
+    if (c === 'reseau' || c === 'introuvable') return 'Le service de calcul ne répond pas. Vérifiez la connexion internet, puis réessayez.';
+    if (c === 'occupe') return 'Le service de calcul est très sollicité. Réessayez dans quelques minutes.';
+    if (c === 'aucun') return 'Aucun trajet trouvé entre ces deux gares à cette heure-ci.';
+    return 'Le calcul n\'a pas abouti. Réessayez dans un instant.';
+  }
+
+  async function chercherGare(qui) {
+    var champ = $('q-' + qui), liste = $('r-' + qui), err = $('e-' + qui);
+    err.textContent = '';
+    var t = champ.value.trim();
+    if (t.length < 2) { err.textContent = 'Tapez au moins deux lettres du nom de la gare.'; champ.focus(); return; }
+    liste.innerHTML = '';
+    $('statut').textContent = 'Recherche des gares…';
+    try {
+      var d = await appel(API + '/v1/geocode?' + qs({ text: t, type: 'STOP', language: 'fr', numResults: 8 }));
+      var gares = (Array.isArray(d) ? d : []).filter(function (m) { return m && m.type === 'STOP' && m.id; }).slice(0, 8);
+      $('statut').textContent = '';
+      if (!gares.length) { err.textContent = 'Aucune gare trouvée pour « ' + t + ' ». Essayez une autre orthographe.'; return; }
+      liste.innerHTML = gares.map(function (g, i) {
+        var lib = L.libelleGare(g);
+        return '<li><button type="button" class="btn" data-qui="' + qui + '" data-i="' + i + '">' + esc(lib.titre) +
+          (lib.detail ? '<span>' + esc(lib.detail) + '</span>' : '') + '</button></li>';
+      }).join('');
+      liste._gares = gares;
+      $('statut').textContent = gares.length + (gares.length > 1 ? ' gares trouvées' : ' gare trouvée') + '. Choisissez dans la liste.';
+      liste.querySelector('button').focus();
+    } catch (e) { $('statut').textContent = ''; err.textContent = messageErreur(e); }
+  }
+
+  function choisirGare(qui, g) {
+    var titre = g.titre || L.libelleGare(g).titre;
+    etat.gare[qui] = { id: g.id, name: g.name, titre: titre, lat: g.lat, lon: g.lon };
+    $('q-' + qui).value = g.name;
+    $('r-' + qui).innerHTML = '';
+    $('e-' + qui).textContent = '';
+    $('c-' + qui).textContent = (qui === 'dep' ? 'Gare de départ choisie : ' : 'Gare d\'arrivée choisie : ') + titre;
+  }
+
+  function heureDepart() {
+    var h = $('heure').value;
+    if (!/^\d{2}:\d{2}$/.test(h)) return '';
+    var d = new Date();
+    d.setHours(+h.slice(0, 2), +h.slice(3, 5), 0, 0);
+    return d.toISOString();
+  }
+
+  async function calculer() {
+    var ok = true;
+    ['dep', 'arr'].forEach(function (qui) {
+      if (!etat.gare[qui]) {
+        $('e-' + qui).textContent = qui === 'dep' ? 'Choisissez la gare de départ : tapez son nom puis appuyez sur Chercher.' : 'Choisissez la gare d\'arrivée : tapez son nom puis appuyez sur Chercher.';
+        if (ok) $('q-' + qui).focus();
+        ok = false;
+      }
+    });
+    if (!ok) return;
+    if (etat.gare.dep.id === etat.gare.arr.id) { $('e-arr').textContent = 'La gare d\'arrivée est la même que la gare de départ.'; $('q-arr').focus(); return; }
+    $('statut').textContent = 'Calcul du trajet en cours…';
+    try {
+      var d = await planifier({ fromPlace: etat.gare.dep.id, toPlace: etat.gare.arr.id, time: heureDepart(), arriveBy: 'false', language: 'fr' });
+      var it = ((d && d.itineraries) || [])[0] || ((d && d.direct) || [])[0];
+      if (!it) throw Erreur('aucun');
+      var steps = L.etapes(it);
+      var sortie = await trouverSortie(steps);
+      etat.dernier = { dep: etat.gare.dep, arr: etat.gare.arr, adresse: $('adresse').value.trim() };
+      afficher(it, steps, sortie);
+      $('statut').textContent = '';
+    } catch (e) { $('statut').textContent = messageErreur(e); }
+  }
+
+  async function trouverSortie(steps) {
+    var adr = $('adresse').value.trim();
+    if (!adr) return { etat: 'sans-adresse' };
+    var rides = steps.filter(function (e) { return e.kind === 'trajet'; });
+    var gare = (rides.length && rides[rides.length - 1].arriveeCoord) || { lat: etat.gare.arr.lat, lon: etat.gare.arr.lon };
+    if (gare.lat == null) return { etat: 'pas-de-donnees' };
+    try {
+      var a = await appel(API + '/v1/geocode?' + qs({ text: adr, type: 'ADDRESS,PLACE', place: gare.lat + ',' + gare.lon, language: 'fr', numResults: 1 }));
+      var p = (Array.isArray(a) ? a : [])[0];
+      if (!p || p.lat == null) return { etat: 'adresse-introuvable' };
+      var lieuAdr = p.name + (p.areas && p.areas[0] && p.areas[0].name ? ', ' + p.areas[0].name : '');
+      var q = '[out:json][timeout:20];(node(around:400,' + gare.lat + ',' + gare.lon + ')["railway"="subway_entrance"];' +
+        'node(around:400,' + gare.lat + ',' + gare.lon + ')["railway"="train_station_entrance"];);out body;';
+      var o = await appel(OVERPASS + '?data=' + encodeURIComponent(q));
+      var proches = L.sortiesProches(L.depuisOSM(o && o.elements), { lat: p.lat, lon: p.lon });
+      if (!proches.length) return { etat: 'pas-de-donnees', adresse: lieuAdr };
+      return { etat: 'ok', adresse: lieuAdr, proches: proches };
+    } catch (e) { return { etat: 'pas-de-donnees' }; }
+  }
+
+  function pastille(e) {
+    var bg = L.couleurOk(e.couleur), fg = L.couleurOk(e.couleurTexte);
+    var st = bg ? ' style="background:' + bg + ';color:' + (fg || '#000') + ';border-color:' + bg + '"' : '';
+    var txt = e.code || (e.mode.type === 'train' ? 'T' : '·');
+    return '<span class="pastille" aria-hidden="true"' + st + '>' + esc(txt.slice(0, 5)) + '</span>';
+  }
+
+  function blocPlace(e) {
+    var k = L.cleNote(e), n = etat.notes[k];
+    return '<div class="place" data-cle="' + esc(k) + '">' +
+      '<p>Place dans le train : ' + (n ? '<strong>' + esc(n) + '</strong>' : 'pas encore notée.') + '</p>' +
+      '<button type="button" class="btn" data-note="ouvrir">' + (n ? 'Modifier la note' : 'Noter la place dans le train') + '</button>' +
+      '<div class="note-form" hidden><label class="titre">Où se placer pour descendre à ' + esc(e.arrivee) +
+      '<input type="text" class="note-champ" placeholder="Exemple : voiture de tête"></label>' +
+      '<button type="button" class="btn plein" data-note="ok">Enregistrer la note</button></div></div>';
+  }
+
+  function afficher(it, steps, sortie) {
+    var html = '<p class="resume">' + esc(L.resume(it, steps, etat.gare.dep.name, etat.gare.arr.name)) + '</p><ol class="etapes">';
+    var num = 0;
+    steps.forEach(function (e) {
+      if (e.kind === 'trajet') {
+        num++;
+        html += '<li><div class="tete">' + pastille(e) + '<div><h3>Étape ' + num + ' : prendre ' + esc(e.mode.phrase) + '</h3>' +
+          (e.direction ? '<p>Direction : <strong>' + esc(e.direction) + '</strong>.</p>' : '') + '</div></div>' +
+          '<p>Montez à ' + esc(e.depart) + (e.heureDepart ? ', départ prévu à ' + esc(e.heureDepart) : '') + '.</p>' +
+          (e.voie && e.mode.type !== 'metro' ? '<p>Voie ou quai : <strong>' + esc(e.voie) + '</strong>.</p>' : '') +
+          '<p>Descendez à <strong>' + esc(e.arrivee) + '</strong>' + (e.nbArrets ? ' : c\'est le ' + L.ordinal(e.nbArrets) + ' arrêt' : '') +
+          (e.heureArrivee ? ', vers ' + esc(e.heureArrivee) : '') + '.</p>' +
+          (e.reservation ? '<p>Ce transport doit être réservé à l\'avance auprès du transporteur.</p>' : '') +
+          (e.nbArrets > 1 ? '<details><summary>Les ' + e.nbArrets + ' arrêts dans l\'ordre</summary><ol>' + e.arrets.map(function (a) { return '<li>' + esc(a) + '</li>'; }).join('') + '</ol></details>' : '') +
+          blocPlace(e) + '</li>';
+      } else if (e.kind === 'correspondance') {
+        var t = e.duree >= 30 ? 'Changement à pied : environ ' + L.duree(e.duree) + '.' : 'Changement de quai dans la même gare.';
+        html += '<li class="corr"><h3>Correspondance à ' + esc(e.lieu) + '</h3><p>' + esc(t) + '</p>' +
+          (e.vers && e.vers !== e.lieu ? '<p>Rejoindre : ' + esc(e.vers) + '.</p>' : '') +
+          (e.attente >= 60 ? '<p>Attente prévue sur le quai : environ ' + esc(L.duree(e.attente)) + '.</p>' : '') +
+          (L.enIleDeFrance(e.coord) ? '<p><a href="https://www.metro-connexion.org/" target="_blank" rel="noopener">Description pas à pas du changement sur Métro-Connexion</a></p>' : '') + '</li>';
+      } else if (e.kind === 'marche') {
+        html += '<li class="corr"><h3>Trajet à pied</h3><p>Marchez environ ' + esc(L.duree(e.duree)) + (e.de && e.a ? ', de ' + esc(e.de) + ' jusqu\'à ' + esc(e.a) : '') + '.</p></li>';
+      }
+    });
+    html += '<li class="sortie"><h3>Sortie à prendre à ' + esc(etat.gare.arr.name) + '</h3>' + texteSortie(sortie) + '</li></ol>';
+    $('contenu').innerHTML = html;
+    $('resultat').hidden = false;
+    $('enreg-form').hidden = true;
+    $('t-res').focus();
+  }
+
+  function texteSortie(s) {
+    if (s.etat === 'sans-adresse') return '<p>Indiquez une adresse de destination dans le formulaire pour connaître la sortie la plus proche.</p>';
+    if (s.etat === 'adresse-introuvable') return '<p>L\'adresse de destination n\'a pas été reconnue. Vérifiez-la puis recalculez.</p>';
+    if (s.etat !== 'ok') return '<p>Les sorties de cette gare ne sont pas décrites dans les données disponibles. Demandez à un agent en station.</p>';
+    var p = s.proches[0];
+    var h = '<p><strong>' + esc(L.nomSortie(p.point)) + '</strong>, à ' + esc(L.metres(p.m)) + ' de votre destination.</p>' +
+      '<p>Adresse comprise : ' + esc(s.adresse) + '.</p>';
+    if (s.proches.length > 1) {
+      h += '<details><summary>Autres sorties proches</summary><ol>' + s.proches.slice(1, 4).map(function (x) {
+        return '<li>' + esc(L.nomSortie(x.point)) + ', à ' + esc(L.metres(x.m)) + '</li>';
+      }).join('') + '</ol></details>';
+    }
+    return h;
+  }
+
+  function afficherFavoris() {
+    var f = lire('favoris', []);
+    $('fav-vide').hidden = f.length > 0;
+    $('favoris').innerHTML = f.map(function (x, i) {
+      return '<li><button type="button" class="btn ouvrir" data-fav="' + i + '">' + esc(x.nom) +
+        '<span>' + esc(x.dep.titre || x.dep.name) + ' vers ' + esc(x.arr.titre || x.arr.name) + '</span></button>' +
+        '<button type="button" class="btn" data-suppr="' + i + '" aria-label="Supprimer le trajet ' + esc(x.nom) + '">Supprimer</button></li>';
+    }).join('');
+  }
+
+  function ouvrirFavori(i) {
+    var x = lire('favoris', [])[i];
+    if (!x) return;
+    choisirGare('dep', x.dep);
+    choisirGare('arr', x.arr);
+    $('adresse').value = x.adresse || '';
+    $('heure').value = '';
+    calculer();
+  }
+
+  document.addEventListener('click', function (ev) {
+    var b = ev.target.closest('button');
+    if (!b) return;
+    if (b.dataset.chercher) return chercherGare(b.dataset.chercher);
+    if (b.dataset.qui) { var l = $('r-' + b.dataset.qui); choisirGare(b.dataset.qui, l._gares[+b.dataset.i]); $('q-' + b.dataset.qui).focus(); return; }
+    if (b.dataset.fav) return ouvrirFavori(+b.dataset.fav);
+    if (b.dataset.suppr) {
+      var liste = lire('favoris', []), nomF = (liste[+b.dataset.suppr] || {}).nom || '';
+      if (!b.dataset.confirme) {
+        b.dataset.confirme = '1';
+        b.textContent = 'Confirmer la suppression';
+        b.setAttribute('aria-label', 'Confirmer la suppression du trajet ' + nomF);
+        $('statut').textContent = 'Appuyez une seconde fois pour supprimer ce trajet.';
+        return;
+      }
+      liste.splice(+b.dataset.suppr, 1); ecrire('favoris', liste); afficherFavoris();
+      $('statut').textContent = 'Trajet « ' + nomF + ' » supprimé.';
+      return;
+    }
+    if (b.dataset.note === 'ouvrir') {
+      var bloc = b.closest('.place'), form = bloc.querySelector('.note-form');
+      form.hidden = false; var c = form.querySelector('input'); c.value = etat.notes[bloc.dataset.cle] || ''; c.focus();
+      return;
+    }
+    if (b.dataset.note === 'ok') {
+      var bl = b.closest('.place'), v = bl.querySelector('input').value.trim();
+      if (v) etat.notes[bl.dataset.cle] = v; else delete etat.notes[bl.dataset.cle];
+      ecrire('notes', etat.notes);
+      var p = bl.querySelector('p');
+      p.innerHTML = 'Place dans le train : ' + (v ? '<strong>' + esc(v) + '</strong>' : 'pas encore notée.');
+      bl.querySelector('[data-note=ouvrir]').textContent = v ? 'Modifier la note' : 'Noter la place dans le train';
+      bl.querySelector('.note-form').hidden = true;
+      p.setAttribute('tabindex', '-1'); p.focus();
+      return;
+    }
+    if (b.id === 'b-enreg') {
+      $('enreg-form').hidden = false;
+      $('nom-fav').value = etat.dernier.dep.name + ' vers ' + etat.dernier.arr.name;
+      $('nom-fav').focus(); return;
+    }
+    if (b.id === 'b-enreg-ok') {
+      var n = $('nom-fav').value.trim();
+      if (!n) { $('e-nom').textContent = 'Donnez un nom à ce trajet.'; $('nom-fav').focus(); return; }
+      var fav = lire('favoris', []);
+      fav.unshift(Object.assign({ nom: n }, etat.dernier));
+      if (!ecrire('favoris', fav)) { $('e-nom').textContent = 'Impossible d\'enregistrer sur ce téléphone (navigation privée ?).'; return; }
+      $('enreg-form').hidden = true; afficherFavoris();
+      $('statut').textContent = 'Trajet « ' + n + ' » enregistré en haut de la page.';
+      $('b-enreg').focus(); return;
+    }
+    if (b.id === 'b-recalc') { $('heure').value = ''; return calculer(); }
+  });
+
+  ['dep', 'arr'].forEach(function (qui) {
+    var champ = $('q-' + qui);
+    champ.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); chercherGare(qui); } });
+    champ.addEventListener('input', function () {
+      $('e-' + qui).textContent = '';
+      if (etat.gare[qui] && champ.value.trim() !== etat.gare[qui].name) { etat.gare[qui] = null; $('c-' + qui).textContent = ''; }
+    });
+  });
+  $('nom-fav').addEventListener('input', function () { $('e-nom').textContent = ''; });
+  $('formulaire').addEventListener('submit', function (ev) { ev.preventDefault(); calculer(); });
+  $('bandeau-demo').hidden = !demo;
+  afficherFavoris();
+}
+</script>
+</body>
+</html>
